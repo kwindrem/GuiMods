@@ -1,1 +1,1 @@
-../v3.90-beta14/PowerGauge.qml
+../v3.90-beta21/PowerGauge.qml
