@@ -1,6 +1,19 @@
 --- /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/MbItemDigitalInput.qml-v3.40.orig	2024-07-09 10:19:45
-+++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/MbItemDigitalInput.qml-v3.40	2025-02-02 17:42:41
-@@ -14,8 +14,11 @@
++++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/MbItemDigitalInput.qml-v3.40	2026-12-29 12:04:24
+@@ -4,6 +4,12 @@
+ 	show: valid
+ 	signal disabled
+ 	property variant previousValue: undefined
++//// added for ExtTransferSwitch package
++	// transfer switch type changes with version and is always the last in the type list
++	//	so adjust the option's value accordingly
++	VBusItem {id: tsTypeItem; bind: "com.victronenergy.digitalinputs/TransferSwitchType"}
++	property int tsType: tsTypeItem.valid ? tsTypeItem.value : 12	// fall back to last hard coded value
++//// endadded for ExtTransferSwitch package
+ 	possibleValues: [
+ 		MbOption { description: qsTr("Disabled"); value: 0 },
+ 		MbOption { description: qsTr("Pulse meter"); value: 1 },
+@@ -14,8 +20,11 @@
  		MbOption { description: qsTr("Smoke alarm"); value: 6 },
  		MbOption { description: qsTr("Fire alarm"); value: 7 },
  		MbOption { description: qsTr("CO2 alarm"); value: 8 },
@@ -9,7 +22,7 @@
 -		MbOption { description: qsTr("Touch input control"); value: 11 }
 +		MbOption { description: qsTr("Touch input control"); value: 11 },
 +//// added for ExtTransferSwitch package
-+		MbOption { description: qsTr("External transfer switch"); value: 12 }
++		MbOption { description: qsTr("External transfer switch"); value: tsType }
  	]
  	onValueChanged: {
  		if (valid) {

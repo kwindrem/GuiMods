@@ -1,0 +1,14 @@
+--- /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/PageSettings.qml.orig	2024-05-15 13:06:53
++++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/PageSettings.qml	2026-12-23 10:48:04
+@@ -192,5 +192,11 @@
+ 			subpage: Component { PageDebug {} }
+ 			showAccessLevel: User.AccessService
+ 		}
++//////// added for GuiMods (ExtTransferSwitch)
++		MbSubMenu
++		{
++			description: qsTr("External transfer switch")
++			subpage: Component { PageSettingsExtTransferSwitch {} }
++		}
+ 	}
+ }

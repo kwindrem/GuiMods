@@ -1,3 +1,15 @@
+v11.9:
+	ExtTransferSwitch now offers the choice of using the Transfer switch digital input
+		or the generator 'is running' state to control on generator / on grid
+	A new External trasnsfer switch settings menu provides for this selection
+		and other configuration previously in the config for the digital input.
+	(ExternalTransferSwitch.py was a completely rewritten.)
+
+	Generator manual start can now be a manual start / auto stop,
+	set in the Generator start/stop / Settings menu
+	The 'Auto conditions end an untimed manual run' must be on
+	in addition to Auto Start on and the Manual start must not be set for a timed run.
+
 v11.8:
 	add support for v3.86 and v3.90-beta21
 

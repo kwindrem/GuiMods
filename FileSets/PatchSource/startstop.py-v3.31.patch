@@ -1,5 +1,5 @@
 --- /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/startstop.py-v3.31.orig	2025-01-12 08:47:10
-+++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/startstop.py-v3.31	2026-11-16 08:56:22
++++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/startstop.py-v3.31	2026-12-23 15:15:16
 @@ -1,5 +1,19 @@
  #!/usr/bin/python -u
  # -*- coding: utf-8 -*-
@@ -49,23 +49,39 @@
  		self._dbusservice = None
  		self._settings = None
  		self._dbusmonitor = None
-@@ -386,6 +422,15 @@
+@@ -360,6 +396,14 @@
+ 			value=self._dbusmonitor.get_value(self._remoteservice, '/DeviceInstance'))
+ 		self._dbusservice.add_path('/GensetProductId',
+ 			value=self._dbusmonitor.get_value(self._remoteservice, '/ProductId'))
++
++#### GuiMods
++		# generator digital input running state
++		self._dbusservice.add_path('/GeneratorRunningState', value=None)
++		# generator running state
++		self._dbusservice.add_path('/IsRunning', value=None)
++		# external override active
++		self._dbusservice.add_path('/ExternalOverride', value=None)
+ 
+ 		# We need to set the values after creating the paths to trigger the 'onValueChanged' event for the gui
+ 		# otherwise the gui will report the paths as invalid if we remove and recreate the paths without
+@@ -386,6 +430,16 @@
  		self._dbusservice['/ServiceCounter'] = None
  		self._dbusservice['/ServiceCounterReset'] = 0
  
 +#### GuiMods
-+		# generator input running state
-+		self._dbusservice.add_path('/GeneratorRunningState', value=None)
-+		# external override active
-+		self._dbusservice.add_path('/ExternalOverride', value=None)
++		# generator digital input running state
 +		self._dbusservice['/GeneratorRunningState'] = "?"
-+		self._dbusservice['/ExternalOverride'] = False
++		# generator running state
++		self._dbusservice['/IsRunning'] = 0
++		self._generator_running = False
++		# external override active
++		self._dbusservice['/ExternalOverride'] = 0
 +		self.manualStartAutoStop = False
 +			
  	@property
  	def capabilities(self):
  		return self._dbusservice['/Capabilities']
-@@ -517,13 +562,59 @@
+@@ -517,13 +571,62 @@
  	def tick(self):
  		if not self._enabled:
  			return
@@ -121,11 +137,14 @@
 +			self._coolDownEndTime = self._currentTime + self._settings['cooldowntime']
 +#### end GuiMods warm-up / cool-down
 +
++#### GuiMods
++		self._dbusservice['/IsRunning'] = 1 if self._generator_running else 0
++
 +
  	def _evaluate_startstop_conditions(self):
  		if self.get_error() != Errors.NONE:
  			# First evaluation after an error, log it
-@@ -555,20 +646,31 @@
+@@ -555,21 +658,39 @@
  			self._update_accumulated_time()
  
  		# Update current and accumulated runtime.
@@ -160,16 +179,24 @@
 -		if self._evaluate_manual_start():
 -			startbycondition = 'manual'
 -			start = True
++		# manual start / auto stop (setting)
++		elif self._settings['manualStartAutoStop'] == 1 and self._settings['autostart'] == 1:
++			logging.info ("manual start received / auto stop setting enabled - run until all stop conditions are met")
++			self._dbusservice['/ManualStart'] = 0
++			self.manualStartAutoStop = True
+ 
++		# traditional manual start (timed or run forever)
 +		else:
 +			self.manualStartAutoStop = False
 +			if self._evaluate_manual_start():
 +				startbycondition = 'manual'
 +				start = True
 +#### end GuiMods
- 
++
  		# Conditions will only be evaluated if the autostart functionality is enabled
  		if self._settings['autostart'] == 1:
-@@ -580,8 +682,18 @@
+ 
+@@ -580,8 +701,18 @@
  			# Evaluate stop on AC IN conditions first, when this conditions are enabled and reached the generator
  			# will stop as soon as AC IN in active. Manual and testrun conditions will make the generator start
  			# or keep it running.
@@ -190,7 +217,7 @@
  			stop_by_ac1_ac2 = startbycondition not in ['manual', 'testrun'] and stop_on_ac_reached
  
  			if stop_by_ac1_ac2 and running and activecondition not in ['manual', 'testrun']:
-@@ -619,6 +731,12 @@
+@@ -619,6 +750,12 @@
  					start = True
  					startbycondition = 'lossofcommunication'
  
@@ -203,7 +230,7 @@
  		if not start and self._errorstate:
  			self._stop_generator()
  
-@@ -627,8 +745,12 @@
+@@ -627,8 +764,12 @@
  
  		if start:
  			self._start_generator(startbycondition)
@@ -213,11 +240,11 @@
 +		# bypass the minimum run time check if External Override is active
  		elif (self._dbusservice['/Runtime'] >= self._settings['minimumruntime'] * 60
 -			  or activecondition == 'manual'):
-+				or activecondition == 'manual') or self._dbusservice['/ExternalOverride']:
++				or activecondition == 'manual') or self._dbusservice['/ExternalOverride'] == 1:
  			self._stop_generator()
  
  	def _evaluate_autostart_disabled_alarm(self):
-@@ -647,17 +769,16 @@
+@@ -647,17 +788,16 @@
  			self._dbusservice['/Alarms/AutoStartDisabled'] = 2
  
  
@@ -239,7 +266,7 @@
  		vebus_service = self._vebusservice if self._vebusservice else ''
  		activein_state = self._dbusmonitor.get_value(
  			vebus_service, '/Ac/ActiveIn/Connected')
-@@ -672,10 +793,24 @@
+@@ -672,10 +812,24 @@
  		# Not connected = 0, connected = 1
  		activein_connected = activein_state == 1
  
@@ -265,7 +292,7 @@
  		elif self._acpower_inverter_input['timeout'] < self.RETRIES_ON_ERROR:
  			self._acpower_inverter_input['timeout'] += 1
  		elif not self._acpower_inverter_input['unabletostart']:
-@@ -683,6 +818,7 @@
+@@ -683,6 +837,7 @@
  			self._dbusservice['/Alarms/NoGeneratorAtAcIn'] = 2
  			self.log_info('Generator not detected at inverter AC input, triggering alarm')
  
@@ -273,7 +300,7 @@
  	def _reset_acpower_inverter_input(self, clear_error=True):
  		if self._acpower_inverter_input['timeout'] != 0:
  			self._acpower_inverter_input['timeout'] = 0
-@@ -768,6 +904,15 @@
+@@ -768,6 +923,15 @@
  		start = condition['reached'] or (value >= startvalue if start_is_greater else value <= startvalue)
  		stop = value <= stopvalue if start_is_greater else value >= stopvalue
  
@@ -289,7 +316,7 @@
  		# Timed conditions must start/stop after the condition has been reached for a minimum
  		# time.
  		if condition['timed']:
-@@ -800,7 +945,8 @@
+@@ -800,7 +964,8 @@
  		# If /ManualStartTimer has a value greater than zero will use it to set a stop timer.
  		# If no timer is set, the generator will not stop until the user stops it manually.
  		# Once started by manual start, each evaluation the timer is decreased
@@ -299,7 +326,7 @@
  			self._manualstarttimer += time.time() if self._manualstarttimer == 0 else 0
  			self._dbusservice['/ManualStartTimer'] -= int(time.time()) - int(self._manualstarttimer)
  			self._manualstarttimer = time.time()
-@@ -1082,92 +1228,125 @@
+@@ -1082,92 +1247,125 @@
  		# already running. When differs, the RunningByCondition is updated
  		running = state in (States.WARMUP, States.COOLDOWN, States.STOPPING, States.RUNNING)
  		if not (running and remote_running): # STOPPED, ERROR
@@ -484,7 +511,7 @@
  	@property
  	def _ac1_is_generator(self):
  		return self._dbusmonitor.get_value('com.victronenergy.settings',
-@@ -1192,6 +1371,11 @@
+@@ -1192,6 +1390,11 @@
  		# Engine should be started in these states
  		v = self._dbusservice['/State'] in (States.RUNNING, States.WARMUP, States.COOLDOWN)
  		self._set_remote_switch_state(dbus.Int32(v, variant_level=1))
@@ -496,7 +523,7 @@
  
  	def _get_remote_switch_state(self):
  		raise Exception('This function should be overridden')
-@@ -1214,3 +1398,192 @@
+@@ -1214,3 +1417,193 @@
  
  	def _create_dbus_service(self):
  		return create_dbus_service(self._instance)
@@ -609,7 +636,7 @@
 +				self._externalOverrideDelay = 0
 +
 +			if self._externalOverride != self._lastExternalOverride:
-+				self._dbusservice['/ExternalOverride'] = self._externalOverride
++				self._dbusservice['/ExternalOverride'] = 1 if self._externalOverride else 0
 +				self._lastExternalOverride = self._externalOverride
 +
 +		except dbus.DBusException:
@@ -642,7 +669,7 @@
 +
 +		# if internal state is running, accumulate time if generator is running
 +		if internalRun:
-+			accumuateTime = True
++			isRunning = True
 +			# start new accumulation if not done prevously
 +			if self._last_accumulate_time == 0:
 +				self._last_accumulate_time = self._currentTime
@@ -652,7 +679,7 @@
 +			if self._linkToExternalState:
 +				try:
 +					if self._dbusservice['/GeneratorRunningState'] == 'S':
-+						accumuateTime = False
++						isRunning = False
 +			
 +				# if no Forwarder service, allow accumulation
 +				except dbus.DBusException:
@@ -661,10 +688,10 @@
 +		# internal state STOPPED so don't add new time to the accumulation
 +		# but there may be time already accumulated that needs to be added to daily and total accumulations
 +		else:
-+			accumuateTime = False
++			isRunning = False
 +
 +		# accumulate run time if we passed all the tests above
-+		if accumuateTime:
++		if isRunning:
 +			self._accumulatedRunTime += self._currentTime - self._last_accumulate_time
 +		self._last_accumulate_time = self._currentTime
 +
@@ -687,5 +714,6 @@
 +			self._accumulatedRunTime = 0
 +			self._last_accumulate_time = 0 
 +
++		self._generator_running = isRunning
 +		self._dbusservice['/Runtime'] = int(self._accumulatedRunTime)
 +#### end GuiMods

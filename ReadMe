@@ -1,9 +1,17 @@
+NOTE: GuiMods v11.9 enhances the external transfer switch:
+	using the generator is running state in place of the external tranfer switch digital input
+	An External transfer switch settings menu shows status and speeds setup
+	Read more below
+
 NOTE: starting with firmware v3.50, the "New UI" (aka gui-v2) is available for use
 	For GuiMods, the following opitons must be configured via Classic UI
 		but will continue to function after switching back to New UI:
 		configutaiton of the External transfer switch digital input
 		syncronizing the generator manual run to the generator digital input
-	PackageManager menus are also available only in Classic UI	
+	PackageManager menus are also available only in Classic UI
+
+NOTE: The generator and external transfer switch were enhanced starting with GuiMods v11.9
+	read the details below
 
 NOTE: Support for firmware prior to v3.10 has been dropped starting with GuiMods v10.56
 	if you are running older versions, change the branch/tag to preV3.10support
@@ -412,20 +420,10 @@ Configuration
 	Max Motor Drive charge power is the maximum power expected from all motor drives when they are generating power
 
 Generator enhancements:
-	A digital may be programmed to communicate generator running state to the GX device
-	Pulling that digital input low signals the generator is running.
-	Releasing the input so it floats high signals the generator is not running.
-
-	If no digital input is programmed, the AC input for the generator 
-		will be used to deternine generator running state
-
-	A Quattro has two AC inputs with one typically connected to a generator.
-
-	A MultiPlus has only one AC input and it will typically be switched between grid/Shore and generator.
-	If this is the case, there will be no generator running state available when on grid/shore power.
-	In this case, it is best to use the digital input to signal generator is running.
-	An alternative would be to install an energy meter on the generator output.
-	This will provide generator AC status at all times even if the Multi is fed by grid power.
+	Stock firmware: The Generator digital input provides generator "is running" status.
+		Beginning with firmware v3.50, "is running" is also set with a genset or dcgenset
+		Also beginning with v3.50, "is running" controls generator time accumulation.
+		Prior to v3.50, GuiMods adds "is running" to time accumulaiton
 	
 	Running / Stopped status appears in the generator icon in the Generator Overview screen if
 		the GX device can detect it. Otherwise, nothing is added to the icon.
@@ -438,8 +436,7 @@ Generator enhancements:
 		to the status from the generator.
 		This accommodates a situation where the generator might be started from somewhere else.
 		
-		Note: Link to external state is off by default. Previous versions of GuiMods (and GeneratorConnetor)
-			did not have this switch and the digital input was always incorporated in the generator logic.
+		Note: Link to external state is off by default.
 
 		If an auto run condtion exists but the generator reports it is not running, "External Override"
 		is shown in the status area of the Generator Overview. This might happen if the generator fails
@@ -457,7 +454,7 @@ Generator enhancements:
 			If the manual start/auto stop mode is triggered, the generator WILL start and run until
 			the battery reaches 90%.
 		
-		Manual start/auto stop is initiated by first enabling auto start,
+		Manual start/auto stop is initiated (Classic UI Generator Overview) by first enabling auto start,
 		then selecting Manual Start and scrolling DOWN below Start manually.
 		"Run until: all auto stop conditions are met" is shown in the tile.
 		Accepting this stop condition will trigger the event.
@@ -465,9 +462,20 @@ Generator enhancements:
 		Note that if all automatic stop conditions are currently satisfied, the generat will not be started.
 		That is, if the battery is at 95% in the above example, the generator will NOT start.
 
+		Beginning with GuiMods v11.9, manual start / auto stop can also be triggered by
+		any manual start:
+
+		If / Settings / Generator start/stop / Settings / 'Auto conditions end an untimed manual run'
+			is on AND if Auto Start is on, an UNTIMED manual start is triggered,
+			the generator will stop when all auto stop conditions are satisfied.
+			As above, if there are no pending auto stop conditions the generator will not start.
+		If the option is off or Auto Start is off or a timed manual run is triggered,
+			the manual run will never stop.
+
 External transfer switch:
-	This supports an external transfer switch ahead of a MultiPlus AC input
-	changing the AC input current limit and and AC source type based on on grid/on generator
+	When an external transfer switch is wired ahead of a MultiPlus AC input,
+		switching between grid and generator sources will
+		update the Multi AC input current limit and and AC source type based on stored grid or generator values
 
 	ExtTransferSwitch includes support for "renewable energy" prioritizaiton added in Venus OS 3.10.
 		This also requires Multi firmware 506.
@@ -479,49 +487,89 @@ External transfer switch:
 		support a generator on AC 2 in.
 		These are required for this package to work on a Quattro's AC 2 input
 
-	A GX device digital input is connected to the external transfer switch to indicate
-		if the grid or generator is routed to the Multi's AC input
-		This service then makes changed to the AC input current limit and AC source(type)
-		grid/shore or generator
 
-	External transfer switch configuration:
+	The 'External transfer switch' digital input may be connected to the external transfer switch to indicate
+	if the grid or generator is routed to the Multi's AC input.
+	If the transfer switch does not provide a dry contact output indicating its state,
+	a relay can be connected to the AC input to the transfer switch that has priority to provide the dry contact to the digital input.
+	Eg, if the grid connection will appear at the transfer switch output if present, then connect the relay to the grid AC upstream
+	of the tranfer switch and use the normally open contact to feed the digital input.
 
-		Program a digital input for External transfer switch
+	Beginning with GuiMods v11.9, external transfer switch logic may be controlled with the "generator is running" state described above.
+	This a reasonable fallback if the generator has priority inside the transfer switch.
 
-		For Quattros, select if the transfer switch is connected to AC 1 in or AC 2 in.
-			(for Multis, this selection does not exist since there is only one AC input.)
+	Note however that if the grid has priority or the transfer switch is manual,
+		startring the generator will switch to the "generator"
+		input current limit instead of the grid limit.
+	
 
-		Connect an output from the transfer switch to the GX device digital input to indicate
-			if the grid or generator source is being routed to the AC 1 input of the Multi.
+External transfer switch configuration:
 
-			The best signal to use is a grid power detection circuit.
-				A simle relay across the grid is probably fine for this.
-				This same signal would typically switch the transfer switch to the grid position.
+	Beginning with GuiMods v11.9, a new menu provides all external transfer switch configuraiton:
+	/ Settings / External transfer switch
+	Some configuration was originally done through the External AC Input transfer switch digital input menu
+		but was moved to the new settings menu.
 
-			The transfer switch may change state based on generator power being present.
-				If this is the case, the generator might not ever start when using this to feed the digital input.
-				Install a separate grid power detection circuit to insure proper behavior.
+	The first selection is to select the operating mode:
+		use Digital input: uses the External transfer switch digital input (if any!) to control the transfer switch logic
+		use Generator running state: uses "is running" to control the transfer switch logic
+		Disabled, deactivates the transfer switch logic so AC input current limit, AC input type (grid or generator) are made
 
-			Verify that the On Grid / On Generator state shown in the Device List tracks the actual state
-				of the transfer switch. If it is backwards, change Inverted swich in the device's setup menu.
+	If used, program a digital input for External transfer switch via / Settings / IO / Digital inputs menu
 
-		While On grid, set the grid input current limit and grid type (grid or shore).
+	For Quattros, select if the transfer switch is connected to AC 1 in or AC 2 in.
+		(for Multis, this selection not shown since there is only one AC input.)
 
-		Cause the transfer switch to change state and while On Generator, set the input current limit again,
-			this time for the generator values.
+	Connect an output from the transfer switch to the GX device digital input to indicate
+		if the grid or generator source is being routed to the AC 1 input of the Multi.
 
-		Now the input current limit will switch between the grid and generator settings.
+		If the transfer switch has a dry contact output to indicate it is on one input,
+		connect that to the GX device digital input
 
-		If you make changes to the input current limit, those changes will be remembered and restored when the transfer switch
-		returns to that position again.
+		The transfer switch will prioritize one AC input over the other. 
+		A simle relay across the AC input having priority is a great alternative
+		if the transfer switch does not have a dry contact output.
 
-		If you wish to prevent the generator from running when On Grid, make sure the system is not On Generator and
-			turn on the Stop generator when AC-input is available:
-				Device List / Settings / Generator start/stop settings /Settings / Conditions
-			The transfer switch logic will turn this off when switching to On Generator and restore it when switching to On Grid.
-			Ignore the warning to not set this when the input is set to generator
-				GuiMods changes the behavior to ignore the setting when the source is generator so the generator will not stop if so
+		If neither of these are possible, set up the transfer switch to feed the Multi AC input
+		whenever there is generator power. Then use the generator is running mode of the transfer switch logic.
 
+		If the transfer switch is completely manual, a small switch located near it could feed
+		the GX device's External transfer switch digital input to trigger the current limit changes
+
+	The menu shows the state of:
+		the transfer switch state based on the selected mode
+			if the transfer switch logic is not active, the reason will be shown instea
+ 		the External transfer switch digital input if any
+		the state of the generator is running state if any
+
+	Lastly, the menu shows the AC input current limits for Generator and Grid
+		These values can be set to accommodate the limits of the grid and generator in your system
+		When the transfer switch state changes from grid to generator the Multi's AC input current limit
+		is set to the Generator value shown.
+		Likewise, a transition from generator to grid updates the Multi's current limit to the Grid value
+			
+		"(+ Multi)" indicates value is connected to the Multi's AC input current limit
+		Changing the value will change the Multi's value also.
+		Changing the Multi's AC input current limit will also change
+			the "active" transfer switch current limit.
+
+		The Multi's AC input current limit is shown here also but can not be changed.
+		To change it's value, use the menu for the Multi/Quatro in the Device list
+			or the Multi details page acessible from the enhanced overview page
+
+	The transfer switch logic also changes the AC input type when it changes between grid and generator.
+		A transition to generator will always set the AC input type to "Generator".
+		There are two possible grid values (Grid and Shore), so the transition to generator
+		saves the current value and restores it when switching back to grid.
+		Types of Not available or Generator are not allowed for a grid value and will be changed to Grid
+		when a transfer switch transition occurs
+
+	It is also possible to use the external transfer switch ahead of one of the inputs on a Quattro,
+	giving you three AC inputs. However the "on generator" state must be of AC input type Generator
+	and the "on grid" state must be of type Shore or Grid.
+	The other Quattro AC input could be either grid, shore or generator but would not be changed by
+	the transfer switch logic. While the Quattro is using that input, the external transfer logic is inactive.
+		
 Installation:
 
 GuiMods requires that SetupHelper is installed first.

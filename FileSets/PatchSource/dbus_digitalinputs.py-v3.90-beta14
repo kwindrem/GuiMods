@@ -42,7 +42,10 @@ INPUTTYPES = [
     'Generic I/O',
     'Touch enable',
     'Surge protection alarm',
-#### added for ExtTransferSwitch -- must be LAST in the list to avoid other conflicts
+#### added for ExtTransferSwitch
+	# keep this at the bottom to avoid type_id conflicts
+	# stock firmware may add to this list
+	# type_id is set with this assumption !!
     'Transfer switch'
 ]
 
@@ -56,6 +59,8 @@ TRANSLATIONS = [
     Translation('ok', 'alarm'),
     Translation('running', 'stopped'),
 #### added for ExtTransferSwitch
+#    must be LAST in the list to avoid other conflicts
+#    TransferSwitch translation is based on that assumption
     Translation('on generator', 'on grid')
 ]
 
@@ -443,6 +448,47 @@ class PinAlarm(PinHandler):
             (level ^ self.settings['InvertAlarm']) and self.settings['AlarmSetting'])
 
 
+#### added for ExtTransferSwitch
+# a conflict exists between ExternalTransferSwitch and select_generator ()
+#    both set /Ac/Control/RemoteGeneratorSelected for the main vebus device
+#    mainVeBusService is a global variable is set in mainloop
+#    from a parameter in the ExternalTransferSwitch's service
+#    so select_generator can skip that one service
+# if externalTransferSwitch service is not running or is not
+#    controlling any vebus device, mainVeBusService is set to ""
+#    so nothing is skipped
+#
+# checkForExtTransferSwitchControl is run by a GLib timer set up in main ()
+#    set to run every second and it does an async dbus call
+# the ...Reply and ...Error functions set the global variable
+
+mainVeBusService = ""
+waitForReply = False
+
+def onExtTransferControlReply (val):
+    global mainVeBusService
+    mainVeBusService = val
+    global waitForReply
+    waitForReply = False
+
+def onExtTransferControlError (err):
+    global mainVeBusService
+    mainVeBusService = ""
+    global waitForReply
+    waitForReply = False
+
+def checkForExtTransferSwitchControl (bus):
+    global waitForReply
+    if not waitForReply:
+        waitForReply = True
+        bus.call_async ( 'com.victronenergy.extTransferSwitch', "/VebusService",
+                         'com.victronenergy.BusItem', 'GetValue', '', (),
+                         onExtTransferControlReply, onExtTransferControlError,
+                         timeout=0.5
+                       )
+    return True
+#### end added for ExtTransferSwitch
+
 class Generator(PinAlarm):
     _product_name = "Generator"
     type_id = 9
@@ -458,26 +504,16 @@ class Generator(PinAlarm):
         self._timer = GLib.timeout_add(30000,
             lambda: self.select_generator(self.level ^ self.settings['InvertTranslation'] ^ 1) or True)
 
-#### added for ExtTransferSwitch
-        self.mainVeBusServiceItem = None
-
     def select_generator(self, v):
         # Find all vebus services, and let them know
         try:
             services = [n for n in self.bus.list_names() if n.startswith(
                 'com.victronenergy.vebus.')]
             for n in services:
-#### added for ExtTransferSwitch
-                # skip this service if it is the main VE.Bus device
-                # processing for that is handled in ExtTransferSwitch
-                try:
-                    if self.mainVeBusServiceItem == None:
-                        self.mainVeBusServiceItem = VeDbusItemImport(self.bus,
-                            "com.victronenergy.service", "/VebusService")
-                    if n == self.mainVeBusService.get_value ():
-                        continue
-                except:
-                    pass
+#### added for ExtTransferSwitch - skip the main vebus service if controlled by Ext Transfer Switch
+                global mainVeBusService
+                if n == mainVeBusService:
+                    continue
 #### end added for ExtTransferSwitch
 
                 self.bus.call_async(n, '/Ac/Control/RemoteGeneratorSelected', 'com.victronenergy.BusItem',
@@ -562,9 +598,9 @@ class SurgeProtectionMonitor(PinAlarm):
 #### added for ExtTransferSwitch
 class TransferSwitch(PinAlarm):
     _product_name = "External AC Input transfer switch"
-    type_id = 12
-    translation = 6 # Grid In / Generator In
-
+    # make typ_id and translation the last in lists so others can be added before it
+    type_id = len (INPUTTYPES) - 1 
+    translation = len (TRANSLATIONS) - 1 # Grid In / Generator In
 
 def dbusconnection():
     return SessionBus() if 'DBUS_SESSION_BUS_ADDRESS' in os.environ else SystemBus()
@@ -661,11 +697,16 @@ def main():
                 if pulses.registered(inp):
                     unregister_gpio(inp)
 
-                # We only want 1 generator input at a time, so disable other inputs configured as generator.
+#### added for ExtTransferSwitch
+                # We only want 1 generator input and only one ext transfer switch at a time,
+                # so disable other inputs configured as generator or transfer switch.
                 for i in inputs:
-                    if i != inp and services[i].settings['inputtype'] == 9 == new:
+                    if i == inp:
+                        continue
+                    if services[i].settings['inputtype'] == new in (9, TransferSwitch.type_id):
                         services[i].settings['inputtype'] = 0
                         unregister_gpio(i)
+#### end added for ExtTransferSwitch
 
                 # Before registering the new input, reset its settings to defaults
                 settings['count'] = 0
@@ -731,6 +772,12 @@ def main():
         ctlsvc.add_path('/Devices/{}/Type'.format(inp), sd['inputtype'],
                         writeable=True, onchangecallback=partial(change_type, sd))
 
+#### added for ExtTransferSwitch
+    # inform MbItemDigitalInput of the type_id value for this since it may change
+    #	with stock firmware!!!!!!
+    ctlsvc.add_path('/TransferSwitchType', TransferSwitch.type_id )
+#### end added for ExtTransferSwitch
+
     def poll(mainloop):
         from time import time
         idx = 0
@@ -761,6 +808,10 @@ def main():
             svc.save_count()
         return True
     GLib.timeout_add(SAVEINTERVAL, save_counters)
+
+#### added for ExtTransferSwitch
+    GLib.timeout_add (1000, checkForExtTransferSwitchControl, bus)
+#### end added for ExtTransferSwitch
 
     # Save counter on shutdown
     signal.signal(signal.SIGTERM, lambda *args: sys.exit(0))

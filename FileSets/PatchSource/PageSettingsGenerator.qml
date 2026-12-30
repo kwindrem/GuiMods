@@ -25,8 +25,7 @@ MbPage {
 					startStopBindPrefix: root.startStopBindPrefix
 				}
 			}
-		}
-
+		}			 
 		MbSpinBox {
 			description: qsTr("Minimum run time")
 			item {
@@ -47,7 +46,31 @@ MbPage {
 				}
 			}
 		}
-
+//// GuiMods
+		MbSwitch
+		{
+			id: manualRunAutoStop
+			name: qsTr("Auto conditions end an untimed manual run")
+			bind: Utils.path(settingsBindPrefix, "/ManualStartAutoStop")
+			onClicked:
+			{
+				if (!checked)
+					toast.createToast(qsTr("If AutoStart is on, an UNTIMED manual run will stop when all auto run conditions are met"), 10000, "icon-info-active")
+				else
+					toast.createToast(qsTr("An UNTIMED manual run must be stopped manually"), 10000, "icon-info-active")
+			}
+		}
+		MbSwitch
+		{
+			name: qsTr("Link to external running state")
+			bind: Utils.path(settingsBindPrefix, "/LinkToExternalStatus")
+			onClicked:
+			{
+				if (!checked)
+					toast.createToast(qsTr("Manual run will be synchronized with the Generator digital input or genset's reported running state"), 10000, "icon-info-active")
+			}
+		}
+//// end GuiMods
 		MbSwitch {
 			property bool generatorIsSet: acIn1Source.value === 2 || acIn2Source.value === 2
 			name: qsTr("Detect generator at AC input")
@@ -63,17 +86,6 @@ MbPage {
 											   "Make sure that the correct AC input is set to generator on the system setup page."), 12000, "icon-info-active")
 					}
 				}
-			}
-		}
-
-//// GuiMods
-		MbSwitch {
-			name: qsTr("Link to external running state")
-			bind: Utils.path(settingsBindPrefix, "/LinkToExternalStatus")
-			onClicked:
-			{
-				if (!checked)
-					toast.createToast(qsTr("Manual run will be synchronized with the generaror 'is running digital input' or AC input"), 10000, "icon-info-active")
 			}
 		}
 

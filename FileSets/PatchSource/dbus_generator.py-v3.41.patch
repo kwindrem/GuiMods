@@ -1,9 +1,9 @@
---- /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_generator.py-v3.41.orig	2024-07-18 07:51:43
-+++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_generator.py-v3.41	2024-05-14 07:00:12
-@@ -1,5 +1,15 @@
+--- /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_generator.py-v3.41.orig	2026-12-25 12:24:21
++++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_generator.py-v3.41	2026-12-22 21:50:35
+@@ -1,6 +1,16 @@
  #!/usr/bin/python3 -u
  # -*- coding: utf-8 -*-
-+
+ 
 +#### GuiMods
 +#### This file has been modified to allow the generator running state derived from the generator digital input
 +####	or the genset AC input
@@ -13,9 +13,10 @@
 +#### It is now possible to start the generator manually and have it stop automatically based on the preset conditions
 +####	for automaitc start / stop
 +#### Search for #### GuiMods to find changes
- 
++
  from dbus.mainloop.glib import DBusGMainLoop
  import dbus
+ import argparse
 @@ -81,7 +91,10 @@
  				'/VebusService': dummy,
  				'/Dc/Battery/Voltage': dummy,
@@ -28,12 +29,13 @@
  				}
  			}
  
-@@ -93,6 +106,9 @@
+@@ -93,6 +106,10 @@
  			'accumulateddaily': ['/Settings/{0}/AccumulatedDaily', '', 0, 0, True],
  			'accumulatedtotal': ['/Settings/{0}/AccumulatedTotal', 0, 0, 0, True], # Internal, can't be reset by the user
  			'accumulatedtotalOffset': ['/Settings/{0}/AccumulatedTotalOffset', 0, 0, 0], # For calculating user runtime
 +#### GuiMods
 +			'linkManualStartToExternal': ['/Settings/{0}/LinkToExternalStatus', 0, 0, 0, True],
++			'manualStartAutoStop': ['/Settings/{0}/ManualStartAutoStop', 0, 0, 0, 0],
 +
  			'batterymeasurement': ['/Settings/{0}/BatteryService', 'default', 0, 0],
  			'minimumruntime': ['/Settings/{0}/MinimumRuntime', 0, 0, 86400],  # minutes

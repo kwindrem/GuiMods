@@ -397,6 +397,14 @@ class StartStop(object):
 		self._dbusservice.add_path('/GensetProductId',
 			value=self._dbusmonitor.get_value(self._remoteservice, '/ProductId'))
 
+#### GuiMods
+		# generator digital input running state
+		self._dbusservice.add_path('/GeneratorRunningState', value=None)
+		# generator running state
+		self._dbusservice.add_path('/IsRunning', value=None)
+		# external override active
+		self._dbusservice.add_path('/ExternalOverride', value=None)
+
 		# We need to set the values after creating the paths to trigger the 'onValueChanged' event for the gui
 		# otherwise the gui will report the paths as invalid if we remove and recreate the paths without
 		# restarting the dbusservice.
@@ -423,12 +431,13 @@ class StartStop(object):
 		self._dbusservice['/ServiceCounterReset'] = 0
 
 #### GuiMods
-		# generator input running state
-		self._dbusservice.add_path('/GeneratorRunningState', value=None)
-		# external override active
-		self._dbusservice.add_path('/ExternalOverride', value=None)
+		# generator digital input running state
 		self._dbusservice['/GeneratorRunningState'] = "?"
-		self._dbusservice['/ExternalOverride'] = False
+		# generator running state
+		self._dbusservice['/IsRunning'] = 0
+		self._generator_running = False
+		# external override active
+		self._dbusservice['/ExternalOverride'] = 0
 		self.manualStartAutoStop = False
 			
 	@property
@@ -614,6 +623,9 @@ class StartStop(object):
 			self._coolDownEndTime = self._currentTime + self._settings['cooldowntime']
 #### end GuiMods warm-up / cool-down
 
+#### GuiMods
+		self._dbusservice['/IsRunning'] = 1 if self._generator_running else 0
+
 
 	def _evaluate_startstop_conditions(self):
 		if self.get_error() != Errors.NONE:
@@ -665,6 +677,13 @@ class StartStop(object):
 			else:
 				logging.info ("manual start / auto stop command received - but AutoStart not enabled - generator will not start")
 
+		# manual start / auto stop (setting)
+		elif self._settings['manualStartAutoStop'] == 1 and self._settings['autostart'] == 1:
+			logging.info ("manual start received / auto stop setting enabled - run until all stop conditions are met")
+			self._dbusservice['/ManualStart'] = 0
+			self.manualStartAutoStop = True
+
+		# traditional manual start (timed or run forever)
 		else:
 			self.manualStartAutoStop = False
 			if self._evaluate_manual_start():
@@ -750,7 +769,7 @@ class StartStop(object):
 #### GuiMods
 		# bypass the minimum run time check if External Override is active
 		elif (self._dbusservice['/Runtime'] >= self._settings['minimumruntime'] * 60
-				or activecondition == 'manual') or self._dbusservice['/ExternalOverride']:
+				or activecondition == 'manual') or self._dbusservice['/ExternalOverride'] == 1:
 			self._stop_generator()
 
 	def _evaluate_autostart_disabled_alarm(self):
@@ -1507,7 +1526,7 @@ class StartStop(object):
 				self._externalOverrideDelay = 0
 
 			if self._externalOverride != self._lastExternalOverride:
-				self._dbusservice['/ExternalOverride'] = self._externalOverride
+				self._dbusservice['/ExternalOverride'] = 1 if self._externalOverride else 0
 				self._lastExternalOverride = self._externalOverride
 
 		except dbus.DBusException:
@@ -1540,7 +1559,7 @@ class StartStop(object):
 
 		# if internal state is running, accumulate time if generator is running
 		if internalRun:
-			accumuateTime = True
+			isRunning = True
 			# start new accumulation if not done prevously
 			if self._last_accumulate_time == 0:
 				self._last_accumulate_time = self._currentTime
@@ -1550,7 +1569,7 @@ class StartStop(object):
 			if self._linkToExternalState:
 				try:
 					if self._dbusservice['/GeneratorRunningState'] == 'S':
-						accumuateTime = False
+						isRunning = False
 			
 				# if no Forwarder service, allow accumulation
 				except dbus.DBusException:
@@ -1559,10 +1578,10 @@ class StartStop(object):
 		# internal state STOPPED so don't add new time to the accumulation
 		# but there may be time already accumulated that needs to be added to daily and total accumulations
 		else:
-			accumuateTime = False
+			isRunning = False
 
 		# accumulate run time if we passed all the tests above
-		if accumuateTime:
+		if isRunning:
 			self._accumulatedRunTime += self._currentTime - self._last_accumulate_time
 		self._last_accumulate_time = self._currentTime
 
@@ -1585,5 +1604,6 @@ class StartStop(object):
 			self._accumulatedRunTime = 0
 			self._last_accumulate_time = 0 
 
+		self._generator_running = isRunning
 		self._dbusservice['/Runtime'] = int(self._accumulatedRunTime)
 #### end GuiMods

@@ -1,5 +1,5 @@
 --- /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_digitalinputs.py-v3.41.orig	2025-01-12 08:43:07
-+++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_digitalinputs.py-v3.41	2026-11-16 15:36:09
++++ /Users/Kevin/GitHub/GuiMods.copy/FileSets/PatchSource/dbus_digitalinputs.py-v3.41	2026-12-29 12:05:21
 @@ -1,5 +1,7 @@
  #!/usr/bin/python3 -u
  
@@ -8,59 +8,94 @@
  import sys, os
  import signal
  from threading import Thread
-@@ -39,6 +41,8 @@
+@@ -39,6 +41,11 @@
      'Generator',
      'Generic I/O',
      'Touch enable',
-+#### added for ExtTransferSwitch -- must be LAST in the list
++#### added for ExtTransferSwitch
++	# keep this at the bottom to avoid type_id conflicts
++	# stock firmware may add to this list
++	# type_id is set with this assumption !!
 +    'Transfer switch'
  ]
  
  # Translations. The text will be used only for GetText, it will be translated
-@@ -49,7 +53,9 @@
+@@ -49,7 +56,11 @@
      Translation('no', 'yes'),
      Translation('open', 'closed'),
      Translation('ok', 'alarm'),
 -    Translation('running', 'stopped')
 +    Translation('running', 'stopped'),
 +#### added for ExtTransferSwitch
++#    must be LAST in the list to avoid other conflicts
++#    TransferSwitch translation is based on that assumption
 +    Translation('on generator', 'on grid')
  ]
  
  class SystemBus(dbus.bus.BusConnection):
-@@ -406,12 +412,31 @@
-         self._timer = GLib.timeout_add(30000,
-             lambda: self.select_generator(self.level ^ self.settings['invert'] ^ 1) or True)
- 
+@@ -391,7 +402,48 @@
+     def get_alarm_state(self, level):
+         return 2 * bool(
+             (level ^ self.settings['invertalarm']) and self.settings['alarm'])
++
++
 +#### added for ExtTransferSwitch
-+        self.mainVeBusServiceItem = None
++# a conflict exists between ExternalTransferSwitch and select_generator ()
++#    both set /Ac/Control/RemoteGeneratorSelected for the main vebus device
++#    mainVeBusService is a global variable is set in mainloop
++#    from a parameter in the ExternalTransferSwitch's service
++#    so select_generator can skip that one service
++# if externalTransferSwitch service is not running or is not
++#    controlling any vebus device, mainVeBusService is set to ""
++#    so nothing is skipped
++#
++# checkForExtTransferSwitchControl is run by a GLib timer set up in main ()
++#    set to run every second and it does an async dbus call
++# the ...Reply and ...Error functions set the global variable
++
++mainVeBusService = ""
++waitForReply = False
++
++def onExtTransferControlReply (val):
++    global mainVeBusService
++    mainVeBusService = val
++    global waitForReply
++    waitForReply = False
++
++def onExtTransferControlError (err):
++    global mainVeBusService
++    mainVeBusService = ""
++    global waitForReply
++    waitForReply = False
+ 
++def checkForExtTransferSwitchControl (bus):
++    global waitForReply
++    if not waitForReply:
++        waitForReply = True
++        bus.call_async ( 'com.victronenergy.extTransferSwitch', "/VebusService",
++                         'com.victronenergy.BusItem', 'GetValue', '', (),
++                         onExtTransferControlReply, onExtTransferControlError,
++                         timeout=0.5
++                       )
++    return True
 +#### end added for ExtTransferSwitch
-+
-+
-     def select_generator(self, v):
-+
-         # Find all vebus services, and let them know
-         try:
+ 
+ class Generator(PinAlarm):
+     _product_name = "Generator"
+@@ -412,6 +464,12 @@
              services = [n for n in self.bus.list_names() if n.startswith(
                  'com.victronenergy.vebus.')]
              for n in services:
-+#### added for ExtTransferSwitch
-+                # skip this service if it is the main VE.Bus device
-+                # processing for that is handled in ExtTransferSwitch
-+                try:
-+                    if self.mainVeBusServiceItem == None:
-+                        self.mainVeBusServiceItem = VeDbusItemImport(self.bus,
-+                            "com.victronenergy.service", "/VebusService")
-+                    if n == self.mainVeBusService.get_value ():
-+                        continue
-+                except:
-+                    pass
++#### added for ExtTransferSwitch - skip the main vebus service if controlled by Ext Transfer Switch
++                global mainVeBusService
++                if n == mainVeBusService:
++                    continue
 +#### end added for ExtTransferSwitch
 +
                  self.bus.call_async(n, '/Ac/Control/RemoteGeneratorSelected', None,
                      'SetValue', 'v', [v], None, None)
          except dbus.exceptions.DBusException:
-@@ -430,8 +455,9 @@
+@@ -430,8 +488,9 @@
          self.select_generator(0)
  
          # And kill the periodic job
@@ -72,17 +107,26 @@
  
  # Various types of things we might want to monitor
  class DoorSensor(PinAlarm):
-@@ -474,7 +500,13 @@
+@@ -474,6 +533,11 @@
      type_id = 10
      translation = 0 # low, high
  
 +#### added for ExtTransferSwitch
 +class TransferSwitch(PinAlarm):
-+    _product_name = "External AC Input transfer switch"
-+    type_id = 12
-+    translation = 6 # Grid In / Generator In
++    # make typ_id and translation the last in lists so others can be added before it
++    type_id = len (INPUTTYPES) - 1 
++    translation = len (TRANSLATIONS) - 1 # Grid In / Generator In
  
-+
  def dbusconnection():
      return SessionBus() if 'DBUS_SESSION_BUS_ADDRESS' in os.environ else SystemBus()
+@@ -605,6 +669,10 @@
+         return True
+     GLib.timeout_add(SAVEINTERVAL, save_counters)
+ 
++#### added for ExtTransferSwitch
++    GLib.timeout_add (1000, checkForExtTransferSwitchControl, bus)
++#### end added for ExtTransferSwitch
++
+     # Save counter on shutdown
+     signal.signal(signal.SIGTERM, lambda *args: sys.exit(0))
  

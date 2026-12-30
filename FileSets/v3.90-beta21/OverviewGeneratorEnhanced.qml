@@ -1,4 +1,5 @@
 // GuiMods enhanced generator overview
+// GuiMods enhanced generator overview
 // This file has been modified to:
 //	add Auto Start display and control
 //	show voltage, current, frequency, and power gauge in AC input tile

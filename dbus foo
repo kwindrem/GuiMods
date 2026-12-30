@@ -1,0 +1,372 @@
+dbusSystemPath, '/VebusService'				-> vebusService
+
+vebusService, "/Ac/NumberOfAcInputs"
+vebusService, "/Ac/Control/RemoteGeneratorSelected"	set only !!!!
+dbusSettingsPath, "/Settings/SystemSetup/AcInput1"	is set also
+dbusSettingsPath, "/Settings/SystemSetup/AcInput2"	is set also
+
+vebusService, "/Ac/ActiveIn/CurrentLimitIsAdjustable
+vebusService, "/Ac/ActiveIn/CurrentLimit"		is set also
+
+"com.victronenergy.generator.startstop0", "/IsRunning"	just this instance !!
+
+com.victronenergy.digitalinput**, "/State"	filter on state == 12 or 13 to avoid scanning
+
+################
+
+python
+import sys
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+VELIB_PATH = '/opt/victronenergy/dbus-systemcalc-py/ext/velib_python'
+if VELIB_PATH not in sys.path:
+    sys.path.insert(1, VELIB_PATH)
+
+from dbusmonitor import DbusMonitor
+
+DEFAULT_OPT = {'code': None, 'whenToLog': 'configChange', 'accessLevel': None}
+
+def get_service_class(service):
+    return '.'.join(service.split('.', 3)[:3])
+
+
+def is_invalid(value):
+    return value is None or value == []
+
+
+def build_dbus_tree(handlers, opt=None):
+    entry = DEFAULT_OPT if opt is None else opt
+    tree = {}
+    for service_class, path in handlers:
+        tree.setdefault(service_class, {})[path] = entry
+    return tree
+
+
+def create_monitor(handlers, extra_tree=None, ignore_invalid=True):
+    DBusGMainLoop(set_as_default=True)
+
+    tree = build_dbus_tree(handlers)
+    if extra_tree:
+        for service_class, paths in extra_tree.items():
+            tree.setdefault(service_class, {}).update(paths)
+
+    def on_value_changed(service, path, options, changes, device_instance):
+        handler = handlers.get((get_service_class(service), path))
+        if handler is None:
+            return
+        value = changes.get('Value')
+        if ignore_invalid and is_invalid(value):
+            return
+        handler(service, device_instance, value, changes.get('Text', ''))
+
+    return DbusMonitor(tree, valueChangedCallback=on_value_changed)
+
+
+def run_forever():
+    GLib.MainLoop().run()
+
+################
+
+SYSTEM_SVC = 'com.victronenergy.system'
+SETTINGS_SVC = 'com.victronenergy.settings'
+
+class MyController:
+    def __init__(self, dbus_tree):
+        self.service_up = {
+            SYSTEM_SVC: False,
+            SETTINGS_SVC: False,
+        }
+        self.monitor = DbusMonitor(
+            dbus_tree,
+            valueChangedCallback=self._on_value_changed,
+            deviceAddedCallback=self._on_device_added,
+            deviceRemovedCallback=self._on_device_removed,
+        )
+        # Seed initial state for services already running before startup
+        for svc in list(self.service_up):
+            self.service_up[svc] = svc in self.monitor.get_service_list()
+
+    def _on_device_added(self, service, instance):
+        if service in self.service_up:
+            self.service_up[service] = True
+            self._reconcile()
+
+    def _on_device_removed(self, service, instance):
+        if service in self.service_up:
+            self.service_up[service] = False
+            self._enter_safe_state(reason=f'{service} went offline')
+
+
+##############
+
+def on_device_added(dbus_service_name, device_instance):
+    global active_di_service, last_di_change
+    if not dbus_service_name.startswith('com.victronenergy.digitalinput.'):
+        return
+    if TARGET_DI_INSTANCE is not None and device_instance != TARGET_DI_INSTANCE:
+        return
+    active_di_service = dbus_service_name
+    last_di_change = time.monotonic()
+
+def on_device_removed(dbus_service_name, device_instance):
+    global active_di_service, last_di_change
+    if dbus_service_name == active_di_service:
+        active_di_service = None
+        last_di_change = time.monotonic()
+
+
+
+###################
+
+REQUIRED_KEYS = ('vebus', 'system', 'settings')
+
+services_up = {
+    'vebus': None,
+    'system': None,
+    'settings': None,
+    'digitalinput': None,  # optional; holds live D-Bus name or None
+}
+
+TARGET_DI_INSTANCE = 1  # or None to accept any single digitalinput
+
+def _slot_for(dbus_service_name, device_instance):
+    if dbus_service_name.startswith('com.victronenergy.vebus.'):
+        return 'vebus'
+    if dbus_service_name == 'com.victronenergy.system':
+        return 'system'
+    if dbus_service_name == 'com.victronenergy.settings':
+        return 'settings'
+    if dbus_service_name.startswith('com.victronenergy.digitalinput.'):
+        if TARGET_DI_INSTANCE is None or device_instance == TARGET_DI_INSTANCE:
+            return 'digitalinput'
+    return None
+
+def on_device_added(dbus_service_name, device_instance):
+    slot = _slot_for(dbus_service_name, device_instance)
+    if slot is not None:
+        services_up[slot] = dbus_service_name
+
+def on_device_removed(dbus_service_name, device_instance):
+    slot = _slot_for(dbus_service_name, device_instance)
+    if slot is not None and services_up[slot] == dbus_service_name:
+        services_up[slot] = None
+
+#########
+
+VALID_DI_STATES = (12, 13)
+
+def on_state_changed(dbus_service_name, path, options, changes, device_instance):
+    if not dbus_service_name.startswith('com.victronenergy.digitalinput.'):
+        return
+    state = changes['Value']
+    if state in VALID_DI_STATES:
+        services_up['digitalinput'] = dbus_service_name
+        # run your active-state logic here
+    elif services_up['digitalinput'] == dbus_service_name:
+        # same service moved out of 12/13 (for example, config changed)
+        services_up['digitalinput'] = None
+
+def on_device_added(dbus_service_name, device_instance):
+    if dbus_service_name.startswith('com.victronenergy.digitalinput.'):
+        state = monitor.get_value(dbus_service_name, '/State')
+        if state in VALID_DI_STATES:
+            services_up['digitalinput'] = dbus_service_name
+
+def on_device_removed(dbus_service_name, device_instance):
+    if services_up['digitalinput'] == dbus_service_name:
+        services_up['digitalinput'] = None
+
+retain full service name to handle the case where the same digital input changes types 
+
+##################
+
+from victron_dispatch import DEFAULT_OPT, create_monitor, run_forever
+
+
+def handle_soc(service, di, value, text):
+    print(f"System SOC -> {value}% ({text})")
+
+
+def handle_battery_voltage(service, di, value, text):
+    l1_w = monitor.get_value(
+        'com.victronenergy.system',
+        '/Ac/Consumption/L1/Power',
+        default_value=0,
+    )
+    print(f"Battery di={di} ({service}) -> {value} V | L1 load -> {l1_w} W")
+
+
+HANDLERS = {
+    ('com.victronenergy.system', '/Dc/Battery/Soc'): handle_soc,
+    ('com.victronenergy.battery', '/Dc/0/Voltage'): handle_battery_voltage,
+}
+
+# Optional paths kept in DbusMonitor's RAM cache without firing a handler
+EXTRA_TREE = {
+    'com.victronenergy.system': {
+        '/Ac/Consumption/L1/Power': DEFAULT_OPT,
+    },
+}
+
+monitor = create_monitor(HANDLERS, extra_tree=EXTRA_TREE)
+run_forever()
+
+##################
+
+def _active_vebus(service_name: str) -> bool:
+    return service_name == state["vebus_service"]
+
+def on_vebus_state(monitor, service_name, path, changes):
+    if not _active_vebus(service_name):
+        return
+    state["values"][path] = changes.get("Value")
+    # Handle /State specifically here
+
+def on_vebus_mode(monitor, service_name, path, changes):
+    if not _active_vebus(service_name):
+        return
+    state["values"][path] = changes.get("Value")
+    # Handle /Mode specifically here
+
+def on_vebus_ac_in_current(monitor, service_name, path, changes):
+    if not _active_vebus(service_name):
+        return
+    state["values"][path] = changes.get("Value")
+    # Handle /Ac/ActiveIn/L1/I specifically here
+
+def on_vebus_current_limit(monitor, service_name, path, changes):
+    if not _active_vebus(service_name):
+        return
+    state["values"][path] = changes.get("Value")
+    # Handle /Ac/ActiveIn/CurrentLimit specifically here
+
+HANDLERS = {
+    (SYSTEM_SERVICE, VEBUS_POINTER_PATH): on_vebus_pointer_changed,
+    (VEBUS_CLASS, "/State"): on_vebus_state,
+    (VEBUS_CLASS, "/Mode"): on_vebus_mode,
+    (VEBUS_CLASS, "/Ac/ActiveIn/L1/I"): on_vebus_ac_in_current,
+    (VEBUS_CLASS, "/Ac/ActiveIn/CurrentLimit"): on_vebus_current_limit,
+}
+
+############
+
+result = dbusmonitor.set_value(
+    'com.victronenergy.settings',
+    '/Settings/CGwacs/AcPowerSetPoint',
+    -200
+)
+
+#######################
+
+def on_reply(val):
+    pass
+
+def on_error(err):
+    pass
+
+bus.call_async(
+    'com.victronenergy.system',
+    '/Dc/Battery/Soc',
+    'com.victronenergy.BusItem',
+    'GetValue',
+    '',
+    (),
+    on_reply,
+    on_error,
+    timeout=1.0,
+)
+
+#######################
+
+import dbus
+from ve_utils import wrap_dbus_value
+
+bus = dbus.SystemBus()  # or reuse dbusMonitor.dbusConn
+
+def set_fast(service, path, value, timeout=0.5, reply_handler=None, error_handler=None):
+    bus.call_async(
+        service,
+        path,
+        dbus_interface='com.victronenergy.BusItem',
+        method='SetValue',
+        signature=None,
+        args=[wrap_dbus_value(value)],
+        reply_handler = reply_handler,
+        error_handler = error_handler,
+        timeout=timeout,
+    )
+
+# Example: write AC input current limit on a live VE.Bus service
+set_fast('com.victronenergy.vebus.ttyS4', '/Ac/ActiveIn/CurrentLimit', 15.0)
+
+
+########################
+##### needs fixing .......
+_MISSING = object()
+
+def setDbusIfChanged (self, service, path, value):
+
+	def _on_ok(rc):
+ 		if int(rc) == 0:
+			self._last_written[key] = value
+ 		else:
+  			self._last_written.pop(key, None)
+
+	def _on_err(_err):
+		self._last_written.pop(key, None)
+
+	if path in self.monitor.dbusTree.get(getServiceClass (service), {}):
+		current = self.monitor.get_value(service, path)
+		# works unless the parameter can return None !!!!!
+		if current is None or current == value:
+			return
+		self._set_fast(service, path, value, reply_handler=_on_ok, error_handler=_on_err)
+	else:
+   		key = (service, path)
+		if self._last_written.get(key, _MISSING) == value:
+			return
+		self._set_fast(service, path, value, reply_handler=_on_ok, error_handler=_on_err)
+
+
+#######################
+
+import sys
+import traceback
+
+def setDbusValue(self, service, path, value,
+                 replyHandler=None, errorHandler=None, timeout=0.5,
+                 capture_caller=False):
+    caller = None
+    if capture_caller:
+        frame = sys._getframe(1)
+        caller = f"{frame.f_code.co_filename}:{frame.f_lineno} in {frame.f_code.co_name}"
+
+    def _on_reply(rc):
+        code = int(rc)
+        if code != 0:
+            self._log_write_failure(service, path, value, code, caller)
+        if replyHandler is not None:
+            replyHandler(code)
+
+    def _on_error(err, sync_tb=None):
+        self._log_dbus_error(service, path, err, caller, sync_tb)
+        if errorHandler is not None:
+            errorHandler(err)
+
+    try:
+        self.theBus.call_async(
+            service,
+            path,
+            dbus_interface='com.victronenergy.BusItem',
+            method='SetValue',
+            signature=None,
+            args=[wrap_dbus_value(value)],
+            reply_handler=_on_reply,
+            error_handler=_on_error,
+            timeout=timeout,
+        )
+    except Exception as exc:
+        _on_error(exc, sync_tb=traceback.format_exc())
+
+######################
